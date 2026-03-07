@@ -1,88 +1,48 @@
-/*
-1. hosts
-* Almacena cada IP escaneada.
-
-sql
-id         INTEGER PRIMARY KEY AUTOINCREMENT
-ip         TEXT NOT NULL UNIQUE
-hostname   TEXT -- si haces reverse DNS
-os         TEXT -- Linux, Windows, etc.
-timestamp  TEXT -- cuándo se descubrió
-
-
-2. ports
-* Lista de puertos conocidos (puede estar prellenada o llenarse dinámicamente).
-
-id         INTEGER PRIMARY KEY AUTOINCREMENT
-port       INTEGER NOT NULL
-protocol   TEXT CHECK(protocol IN ('tcp', 'udp'))
-UNIQUE(port, protocol)
-
-
-3. services
-* Información sobre servicios identificados por banner grabbing, etc.
-
-id         INTEGER PRIMARY KEY AUTOINCREMENT
-name       TEXT NOT NULL
-version    TEXT
-
-
-4. host_ports
-* Relación N:M entre hosts, ports y services (resultado de escaneo)
-
-id           INTEGER PRIMARY KEY AUTOINCREMENT
-host_id      INTEGER REFERENCES hosts(id)
-port_id      INTEGER REFERENCES ports(id)
-status       TEXT CHECK(status IN ('open', 'closed', 'filtered')) NOT NULL
-service_id   INTEGER REFERENCES services(id)
-banner       TEXT -- opcional, texto crudo del banner
-scan_time    TEXT -- cuándo se escaneó este puerto
-
-*/
--- Tabla de hosts
+-- 1. Table for unique Hosts
 CREATE TABLE hosts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ip TEXT NOT NULL UNIQUE,
-    hostname TEXT DEFAULT 'Unknown',
-    timestamp TEXT
+    hostname TEXT,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
--- Tabla de puertos
+-- 2. Table for unique Port/Protocol definitions
 CREATE TABLE ports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     port INTEGER NOT NULL,
-    protocol TEXT CHECK(protocol IN ('tcp', 'udp')) NOT NULL,
+    protocol TEXT NOT NULL, -- e.g., 'TCP' or 'UDP'
     UNIQUE(port, protocol)
 );
 
--- Tabla de servicios
-CREATE TABLE services (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    version TEXT
-);
-
--- Relación host - puerto - servicio (resultado de escaneo)
+-- 3. Junction table linking Hosts and Ports
 CREATE TABLE host_ports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     host_id INTEGER NOT NULL,
     port_id INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    reason TEXT DEFAULT NULL,
-    service_id INTEGER,
-    banner TEXT,
-    scan_time TEXT,
     FOREIGN KEY (host_id) REFERENCES hosts(id),
     FOREIGN KEY (port_id) REFERENCES ports(id),
-    FOREIGN KEY (service_id) REFERENCES services(id)
+    UNIQUE(host_id, port_id)
 );
 
+-- 4. NEW: Table to store multiple scan attempts/methods
+CREATE TABLE scan_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_port_id INTEGER NOT NULL,
+    scan_type TEXT NOT NULL, -- e.g., 'Xmas', 'ACK', 'SYN', 'Connect'
+    status TEXT NOT NULL,    -- e.g., 'Filtered', 'Open|Filtered', 'Closed'
+    reason TEXT,            -- e.g., 'no-response', 'admin-prohibited'
+    banner TEXT,
+    scan_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (host_port_id) REFERENCES host_ports(id)
+);
+
+-- 5. Table for OS Guesses
 CREATE TABLE os_guesses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     host_id INTEGER NOT NULL,
-    os_name TEXT NOT NULL,
-    method TEXT NOT NULL,       -- "TTL", "Banner", "WindowSize", etc.
-    confidence INTEGER,         
-    notes TEXT,                 -- descripción más detallada
+    os_name TEXT,
+    method TEXT,
+    confidence INTEGER CHECK(confidence BETWEEN 0 AND 100),
+    notes TEXT,
     FOREIGN KEY (host_id) REFERENCES hosts(id)
 );

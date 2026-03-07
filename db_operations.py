@@ -13,8 +13,7 @@ Si no → los inserta y devuelve su nuevo id.
 Si el servicio con ese nombre y versión ya existe → devuelve su id.
 Si no → lo inserta y devuelve el nuevo id.
 
-* upsert_host_port(host_id, port_id, status, service_id=None, banner=None)
-Si ya existe una entrada para ese host y puerto:
+* upsert_host_port(host_id, port_id, status, service_id=None, banner=None)Si ya existe una entrada para ese host y puerto:
 Actualiza el status, service_id, banner, y scan_time.
 Si no existe:
 Inserta una nueva fila con todos esos datos.
@@ -24,10 +23,25 @@ from os import path
 import sqlite3
 from datetime import datetime
 
+def create_db():
+  conn = sqlite3.connect("scan.db")
+
+  # Leer el archivo .sql
+  with open("create_db.sql", "r") as f:
+    sql_script = f.read()
+
+  # Ejecutar el script SQL
+  cursor = conn.cursor()
+  cursor.executescript(sql_script)
+  conn.commit()
+  conn.close()
+
+  print("Base de datos creada exitosamente.")
+
 class DBManager:
   def __init__(self, db_path="scan.db"):
     if not path.isfile(db_path):
-      import create_db
+      create_db()
 
     self.conn = sqlite3.connect(db_path)
     self.cursor = self.conn.cursor()

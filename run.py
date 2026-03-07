@@ -22,5 +22,6 @@ db.clear_all_tables()
 # version_scan_multy(target_IP, "22")
 # http_version_probe(target_IP, 80)
 # ack = tcp_connection(target_IP, 22)
+# db.report(target_IP)
 
-full_scan(target_IP, "21,22,80")
+full_scan(target_IP, "21,22,80,443")

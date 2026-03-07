@@ -54,7 +54,7 @@ def syn_scan(ip, r_port="0-1023"):
       result = future.result()
       replied, unans = result
       if not replied:
-        sent, answer = unans[0]
+        sent = unans[0]
       else:
         sent, answer = replied[0]
       port = sent.dport
