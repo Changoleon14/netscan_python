@@ -31,6 +31,8 @@ CREATE TABLE scan_results (
     scan_type TEXT NOT NULL, -- e.g., 'Xmas', 'ACK', 'SYN', 'Connect'
     status TEXT NOT NULL,    -- e.g., 'Filtered', 'Open|Filtered', 'Closed'
     reason TEXT,            -- e.g., 'no-response', 'admin-prohibited'
+    service_name TEXT,          -- e.g., 'http', 'ssh'
+    service_version TEXT,       -- e.g., 'Apache 2.4.41'
     banner TEXT,
     scan_time DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (host_port_id) REFERENCES host_ports(id)
@@ -44,5 +46,6 @@ CREATE TABLE os_guesses (
     method TEXT,
     confidence INTEGER CHECK(confidence BETWEEN 0 AND 100),
     notes TEXT,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (host_id) REFERENCES hosts(id)
 );

@@ -6,7 +6,7 @@ from db_operations import DBManager
 import socket
 import requests
 
-db = DBManager("scan.db")
+db = DBManager()
 
 def parse_nmap_probe_line(line, match):
     """
