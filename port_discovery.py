@@ -1,238 +1,238 @@
 #!/usr/bin/python
-from host_discovery import *
-from db_operations import DBManager
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from db_operations import DBManager
+from host_discovery import HostDiscovery
+from scapy.all import TCP, IP, ICMP, sr, sr1, send, Raw
 
-db = DBManager("scan.db")
-max_threads = 50
 
 """
 Funcion para sacar rangos de puertos
 """
-def parse_range(prange: str):
-  pranges = prange.split(",")
-  for prange in pranges:
-    if "-" in prange:
-      begin, end = map(int, prange.split("-"))
-      yield from range(begin, end + 1)
+
+class PortDiscovery:
+  def __init__(self, db_manager: DBManager, max_threads=50, timeout=2, 
+               retry_count=1, hd: HostDiscovery = None):
+    self.db = db_manager
+    self.max_threads = max_threads
+    self.timeout = timeout
+    self.retry_count = retry_count
+    if hd is not None:
+      self.hd = hd
     else:
-      yield int(prange)
+      self.hd = HostDiscovery(db_manager)
 
-def guess_os_from_ttl(host_id, ttl_observed):
-  if ttl_observed is None:
-    return False
-
-  # TTL iniciales típicos por sistema operativo
-  ttl_guesses = {
-    64: "Linux/Unix",
-    128: "Windows",
-    255: "Cisco/Network device/BSD"
-  }
-
-  # Buscar el TTL inicial más cercano al observado
-  closest_ttl = min(ttl_guesses.keys(), key=lambda ref: abs(ref - ttl_observed))
-  os_guess = ttl_guesses[closest_ttl]
-
-  db.upsert_os_guess(host_id, os_guess, method="ttl-guess", confidence="medium",
-                     notes=f"Observed TTL: {ttl_observed}")
-
-  return True
-
-"""
-
-"""
-def syn_scan(ip, r_port="0-1023"):
-
-  # Creamos el pool de threads
-  with ThreadPoolExecutor(max_workers=max_threads) as executor:
-    # Generamos tareas para todos los puertos
-    futures = [executor.submit(tcp_syn_ping, ip, port) for port in parse_range(r_port)]
-    
-    # Iteramos conforme los threads terminan
-    for future in as_completed(futures):
-      # Get port since it is concurrent we dont know which packet corresponds to which port
-      result = future.result()
-      replied, unans = result
-      if not replied:
-        sent = unans[0]
+  @staticmethod
+  def parse_range(prange: str):
+    """Parse a port range string and yield individual port numbers."""
+    pranges = prange.split(",")
+    for prange in pranges:
+      if "-" in prange:
+        begin, end = map(int, prange.split("-"))
+        yield from range(begin, end + 1)
       else:
-        sent, answer = replied[0]
-      port = sent.dport
+        yield int(prange)
 
-      host_id = db.upsert_host(ip)
-      port_id = db.upsert_port(port, "tcp")
-      # Process results here
-      if not replied:
-        # This means no response meaning filtered
-        db.upsert_host_port(host_id, port_id, "filtered", "no-response")
-      only_once = 0
-      for sent, answer in replied:
-        if only_once == 0:
-          ttl = answer[IP].ttl
-          guess_os_from_ttl(host_id, ttl)
-          only_once += 1
-        if answer.haslayer(TCP):
-          tcp_layer = answer.getlayer(TCP)
-          if tcp_layer.flags == 0x4:
-            # This means the port is closed
-            db.upsert_host_port(host_id, port_id, "closed", "tcp-reset")
-          elif tcp_layer.flags == 0x12: 
-            # This means the port is open
-            db.upsert_host_port(host_id, port_id, "open", "tcp-syn-ack")
-          elif tcp_layer.flags == 0x14: # rst-ack
-            # This means the port is filtered
-            db.upsert_host_port(host_id, port_id, "closed", "tcp-rst")
+  def guess_os_from_ttl(self, IP, ttl_observed):
+    if ttl_observed is None:
+      return False
 
-        elif answer.haslayer(ICMP):
-          icmp_layer = answer.getlayer(ICMP)
-          # Códigos que indican "filtrado"
-          # ICMP type = 3 (Destination Unreachable)
-          # Códigos (code):
-          #   1 → Host unreachable
-          #   2 → Protocol unreachable
-          #   3 → Port unreachable
-          #   9 → Communication with destination administratively prohibited
-          #   10 → Host administratively prohibited
-          #   13 → Communication administratively filtered
-          if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
-            # This means the port is filtered
-            db.upsert_host_port(host_id, port_id, "filtered", "icmp-unreachable")
+    # Inicial TTL values commonly used by different operating systems
+    ttl_guesses = {
+      64: "Linux/Unix",
+      128: "Windows",
+      255: "Cisco/Network device/BSD"
+    }
 
-  # db.report(ip)
+    # Search for the closest TTL guess based on the observed TTL
+    closest_ttl = min(ttl_guesses.keys(), key=lambda ref: abs(ref - ttl_observed))
+    os_guess = ttl_guesses[closest_ttl]
 
-# ------------------------------------------------------------------------------
-# Firewall evation part
-# ------------------------------------------------------------------------------
+    self.db.enterOSGuess(IP, os_guess, METHOD="PING TTL", 
+                              NOTES=f"Observed TTL: {ttl_observed}")
 
-def null_scan(ip, port=0):
-  pkt = IP(dst=ip) / TCP(sport=custRandshort(), dport=port, flags=0x0)
-  resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
-  
-  host_id = db.upsert_host(ip)
-  port_id = db.upsert_port(port, "tcp")
+    return True
 
-  if not resp:
-    db.upsert_host_port(host_id, port_id, "open|filtered", "null-scan-no-response")
-    return False
-  else:
-    answer = resp[0][1]
-    if answer.haslayer(TCP) and answer[TCP].flags == "R":
-      db.upsert_host_port(host_id, port_id, "closed", "null-scan-tcp-reset")
-    elif answer.haslayer(ICMP):
-      icmp_layer = answer.getlayer(ICMP)
-      # Códigos que indican "filtrado"
-      # ICMP type = 3 (Destination Unreachable)
-      # Códigos (code):
-      #   1 → Host unreachable
-      #   2 → Protocol unreachable
-      #   3 → Port unreachable
-      #   9 → Communication with destination administratively prohibited
-      #   10 → Host administratively prohibited
-      #   13 → Communication administratively filtered
-      if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
-        # This means the port is filtered
-        db.upsert_host_port(host_id, port_id, "filtered", "null-scan-icmp-unreachable")
+  def syn_scan(self, ip, r_port="0-1023"):
+    # Creamos el pool de threads
+    with ThreadPoolExecutor(max_workers=self.max_threads) as executor:
+      # Generamos tareas para todos los puertos
+      futures = []
+      for port in self.parse_range(r_port):
+        futures.append(executor.submit(self.hd.tcp_syn_ping, ip, port))
+      
+      # Iteramos conforme los threads terminan
+      for future in as_completed(futures):
+        # Get port since it is concurrent we dont know which packet corresponds to which port
+        result = future.result()
+        replied, unans = result
+        if not replied:
+          sent = unans[0]
+        else:
+          sent, answer = replied[0]
+        port = sent.dport
 
-  return resp
+        # Process results here
+        if not replied:
+          # This means no response meaning filtered
+          self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Filtered", 
+                                     reason="no-response")
+        only_once = 0
+        for sent, answer in replied:
+          if only_once == 0:
+            ttl = answer[IP].ttl
+            self.guess_os_from_ttl(ip, ttl)
+            only_once += 1
+          if answer.haslayer(TCP):
+            tcp_layer = answer.getlayer(TCP)
+            if tcp_layer.flags == 0x4:
+              # This means the port is closed
+              self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Closed", 
+                                        reason="tcp-reset")
+            elif tcp_layer.flags == 0x12: 
+              # This means the port is open
+              self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Open", 
+                                        reason="tcp-syn-ack")
+            elif tcp_layer.flags == 0x14: # rst-ack
+              # This means the port is filtered
+              self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Filtered", 
+                                        reason="tcp-rst")
 
-def fin_scan(ip, port=0):
-  pkt = IP(dst=ip) / TCP(sport=custRandshort(), dport=port, flags="F")
-  resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
-  
-  host_id = db.upsert_host(ip)
-  port_id = db.upsert_port(port, "tcp")
+          elif answer.haslayer(ICMP):
+            icmp_layer = answer.getlayer(ICMP)
+            # Códigos que indican "filtrado"
+            # ICMP type = 3 (Destination Unreachable)
+            # Códigos (code):
+            #   1 → Host unreachable
+            #   2 → Protocol unreachable
+            #   3 → Port unreachable
+            #   9 → Communication with destination administratively prohibited
+            #   10 → Host administratively prohibited
+            #   13 → Communication administratively filtered
+            if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
+              # This means the port is filtered
+              self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Filtered", 
+                                        reason="icmp-unreachable")
 
-  if not resp:
-    db.upsert_host_port(host_id, port_id, "open|filtered", "fin-scan-no-response")
-    return False
-  else:
-    answer = resp[0][1]
-    if answer.haslayer(TCP) and answer[TCP].flags == "R":
-      db.upsert_host_port(host_id, port_id, "closed", "fin-scan-tcp-reset")
-    elif answer.haslayer(ICMP):
-      icmp_layer = answer.getlayer(ICMP)
-      # Códigos que indican "filtrado"
-      # ICMP type = 3 (Destination Unreachable)
-      # Códigos (code):
-      #   1 → Host unreachable
-      #   2 → Protocol unreachable
-      #   3 → Port unreachable
-      #   9 → Communication with destination administratively prohibited
-      #   10 → Host administratively prohibited
-      #   13 → Communication administratively filtered
-      if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
-        # This means the port is filtered
-        db.upsert_host_port(host_id, port_id, "filtered", "fin-scan-icmp-unreachable")
+  # ------------------------------------------------------------------------------
+  # Firewall evation part
+  # ------------------------------------------------------------------------------
 
-  return resp
+  def null_scan(self, ip, port=0):
+    pkt = IP(dst=ip) / TCP(sport=HostDiscovery.custRandshort(), dport=port, flags=0x0)
+    resp, unans = sr(pkt, timeout=self.timeout, verbose=0, retry=self.retry_count)
 
-def xmas_scan(ip, port=0):
-  pkt = IP(dst=ip) / TCP(sport=custRandshort(), dport=port, flags="FPU")
-  resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
-  
-  host_id = db.upsert_host(ip)
-  port_id = db.upsert_port(port, "tcp")
+    if not resp:
+      self.db.enterPortScanResult(ip, port, scan_type="NULL", status="Open|Filtered", 
+                                  reason="null-scan-no-response")
+      return False
+    else:
+      answer = resp[0][1]
+      if answer.haslayer(TCP) and answer[TCP].flags == "R":
+        self.db.enterPortScanResult(ip, port, scan_type="NULL", status="closed", 
+                                    reason="null-scan-tcp-reset")
+      elif answer.haslayer(ICMP):
+        icmp_layer = answer.getlayer(ICMP)
+        # Códigos que indican "filtrado"
+        # ICMP type = 3 (Destination Unreachable)
+        # Códigos (code):
+        #   1 → Host unreachable
+        #   2 → Protocol unreachable
+        #   3 → Port unreachable
+        #   9 → Communication with destination administratively prohibited
+        #   10 → Host administratively prohibited
+        #   13 → Communication administratively filtered
+        if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
+          # This means the port is filtered
+          self.db.enterPortScanResult(ip, port, scan_type="NULL", status="filtered", 
+                                      reason="null-scan-icmp-unreachable")
+    return resp
 
-  if not resp:
-    db.upsert_host_port(host_id, port_id, "open|filtered", "xmas-scan-no-response")
-    return False
-  else:
-    answer = resp[0][1]
-    if answer.haslayer(TCP) and answer[TCP].flags == "R":
-      db.upsert_host_port(host_id, port_id, "closed", "xmas-scan-tcp-reset")
-    elif answer.haslayer(ICMP):
-      icmp_layer = answer.getlayer(ICMP)
-      # Códigos que indican "filtrado"
-      # ICMP type = 3 (Destination Unreachable)
-      # Códigos (code):
-      #   1 → Host unreachable
-      #   2 → Protocol unreachable
-      #   3 → Port unreachable
-      #   9 → Communication with destination administratively prohibited
-      #   10 → Host administratively prohibited
-      #   13 → Communication administratively filtered
-      if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
-        # This means the port is filtered
-        db.upsert_host_port(host_id, port_id, "filtered", "xmas-scan-icmp-unreachable")
+  def fin_scan(self, ip, port=0):
+    pkt = IP(dst=ip) / TCP(sport=HostDiscovery.custRandshort(), dport=port, flags="F")
+    resp, unans = sr(pkt, timeout=self.timeout, verbose=0, retry=self.retry_count)
 
-  return resp
+    if not resp:
+      self.db.enterPortScanResult(ip, port, scan_type="FIN", status="Open|Filtered", 
+                                  reason="fin-scan-no-response")
+      return False
+    else:
+      answer = resp[0][1]
+      if answer.haslayer(TCP) and answer[TCP].flags == "R":
+        self.db.enterPortScanResult(ip, port, scan_type="FIN", status="Closed", 
+                                    reason="fin-scan-tcp-reset")
+      elif answer.haslayer(ICMP):
+        icmp_layer = answer.getlayer(ICMP)
+        # Códigos que indican "filtrado"
+        # ICMP type = 3 (Destination Unreachable)
+        # Códigos (code):
+        #   1 → Host unreachable
+        #   2 → Protocol unreachable
+        #   3 → Port unreachable
+        #   9 → Communication with destination administratively prohibited
+        #   10 → Host administratively prohibited
+        #   13 → Communication administratively filtered
+        if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
+          # This means the port is filtered
+          self.db.enterPortScanResult(ip, port, scan_type="FIN", status="Filtered", 
+                                      reason="fin-scan-icmp-unreachable")
+    return resp
 
-def ack_scan(ip, port=0):
-  pkt = IP(dst=ip) / TCP(sport=custRandshort(), dport=port, flags="A")
-  resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
-  
-  host_id = db.upsert_host(ip)
-  port_id = db.upsert_port(port, "tcp")
+  def xmas_scan(self, ip, port=0):
+    pkt = IP(dst=ip) / TCP(sport=HostDiscovery.custRandshort(), dport=port, flags="FPU")
+    resp, unans = sr(pkt, timeout=self.timeout, verbose=0, retry=self.retry_count)
 
-  if not resp:
-    db.upsert_host_port(host_id, port_id, "filtered", "ack-scan-no-response")
-    return False
-  else:
-    answer = resp[0][1]
-    if answer.haslayer(TCP) and answer[TCP].flags == "R":
-      db.upsert_host_port(host_id, port_id, "no-filtered", "ack-scan-tcp-reset")
-    elif answer.haslayer(ICMP):
-      icmp_layer = answer.getlayer(ICMP)
-      # Códigos que indican "filtrado"
-      # ICMP type = 3 (Destination Unreachable)
-      # Códigos (code):
-      #   1 → Host unreachable
-      #   2 → Protocol unreachable
-      #   3 → Port unreachable
-      #   9 → Communication with destination administratively prohibited
-      #   10 → Host administratively prohibited
-      #   13 → Communication administratively filtered
-      if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
-        # This means the port is filtered
-        db.upsert_host_port(host_id, port_id, "filtered", "ack-scan-icmp-unreachable")
+    if not resp:
+      self.db.enterPortScanResult(ip, port, scan_type="XMAS", status="Open|Filtered", 
+                                  reason="xmas-scan-icmp-unreachable")
+      return False
+    else:
+      answer = resp[0][1]
+      if answer.haslayer(TCP) and answer[TCP].flags == "R":
+        self.db.enterPortScanResult(ip, port, scan_type="XMAS", status="closed", 
+                                    reason="xmas-scan-tcp-reset")
+      elif answer.haslayer(ICMP):
+        icmp_layer = answer.getlayer(ICMP)
+        # Códigos que indican "filtrado"
+        # ICMP type = 3 (Destination Unreachable)
+        # Códigos (code):
+        #   1 → Host unreachable
+        #   2 → Protocol unreachable
+        #   3 → Port unreachable
+        #   9 → Communication with destination administratively prohibited
+        #   10 → Host administratively prohibited
+        #   13 → Communication administratively filtered
+        if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
+          # This means the port is filtered
+          self.db.enterPortScanResult(ip, port, scan_type="XMAS", status="filtered", 
+                                    reason="xmas-scan-icmp-unreachable")
+    return resp
 
-  return resp
+  def ack_scan(self, ip, port=0):
+    pkt = IP(dst=ip) / TCP(sport=HostDiscovery.custRandshort(), dport=port, flags="A")
+    resp, unans = sr(pkt, timeout=self.timeout, verbose=0, retry=self.retry_count)
 
-
-if __name__ == "__main__":
-  # Module Testing
-  # Test parse_range function
-  a = parse_range("22,80,443,8000-8010")
-  type(a)
-  print(a)
-  print(list(a))
+    if not resp:
+      self.db.enterPortScanResult(ip, port, scan_type="ACK", status="Filtered", 
+                                  reason="ack-scan-no-response")
+      return False
+    else:
+      answer = resp[0][1]
+      if answer.haslayer(TCP) and answer[TCP].flags == "R":
+        self.db.enterPortScanResult(ip, port, scan_type="ACK", status="No-filtered", 
+                                    reason="ack-scan-tcp-reset")
+      elif answer.haslayer(ICMP):
+        icmp_layer = answer.getlayer(ICMP)
+        # Códigos que indican "filtrado"
+        # ICMP type = 3 (Destination Unreachable)
+        # Códigos (code):
+        #   1 → Host unreachable
+        #   2 → Protocol unreachable
+        #   3 → Port unreachable
+        #   9 → Communication with destination administratively prohibited
+        #   10 → Host administratively prohibited
+        #   13 → Communication administratively filtered
+        if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
+          # This means the port is filtered
+          self.db.enterPortScanResult(ip, port, scan_type="ACK", status="filtered", 
+                                      reason="ack-scan-icmp-unreachable")
+    return resp

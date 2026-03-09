@@ -131,6 +131,32 @@ class DBManager:
     )
     self.conn.commit()
     return True
+
+  def addServiceInfo(self, IP, PORT, PROTOCOL="tcp", BANNER=None):
+    host_id = self.getHostId(IP)
+    if not host_id:
+      raise ValueError("Host not found")
+
+    port_id = self.getPortId(PORT, PROTOCOL)
+    if not port_id:
+      raise ValueError("Port not found")
+
+    host_port_id = self.getHostPortId(host_id, port_id)
+    if not host_port_id:
+      raise ValueError("Host-Port combination not found")
+
+    self.cursor.execute(
+      "SELECT banner FROM scan_results WHERE host_port_id = ?",
+      (host_port_id,)
+    )
+    result = self.cursor.fetchone()
+    existing_banner = result[0] if result else ""
+    self.cursor.execute(
+      "UPDATE scan_results SET banner = ? WHERE host_port_id = ?",
+      (existing_banner + BANNER , host_port_id)
+    )
+    self.conn.commit()
+    return True
   
   def enterOSGuess(self, IP, OS_NAME, METHOD=None, CONFIDENCE=0, NOTES=None):
     host_id = self.getHostId(IP)
