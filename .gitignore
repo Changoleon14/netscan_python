@@ -23,3 +23,6 @@ Thumbs.db
 
 # KEYS
 tfm.pub
+
+# Test files
+test*

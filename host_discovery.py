@@ -10,21 +10,19 @@ This script is used to discover hosts in a network
 from scapy.all import TCP, IP, ICMP, ARP, Ether, sr1, srp, sr, send, conf, L3RawSocket, UDP
 from scapy.all import RandNum
 from db_operations import DBManager
-# conf.L3socket = L3RawSocket
-
-# --- Constants and variables
-RETRY_COUNT = 1
-TIMEOUT = 2
+# conf.L3socket = L3RawSocket 
 
 class HostDiscovery:
   def __init__(self, db_manager):
     self.db = db_manager
+    self.RETRY_COUNT = 1
+    self.TIMEOUT = 2
 
   @staticmethod
-  def custRandshort() -> int:
+  def custRandshort(start=60000, end=65000) -> int:
     # we will only use this 1000 ports, for more info about why take a look into 
     # configure_ports.sh
-    return RandNum(54000, 55000)
+    return RandNum(start, end)
 
   # ------------------------------------------------------------------------------
   # Host Discovery Methods
@@ -61,7 +59,7 @@ class HostDiscovery:
   @staticmethod
   def arp_ping(ip_range: str) -> None:
     pkt = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=ip_range)
-    SndRcvList, PacketList = srp(pkt, timeout=5, verbose=0, retry=RETRY_COUNT)
+    SndRcvList, PacketList = srp(pkt, timeout=5, verbose=0, retry=self.RETRY_COUNT)
     for sent, received in SndRcvList:
       print(f"Host {received.psrc} está activo (MAC: {received.hwsrc})")
 
@@ -71,7 +69,7 @@ class HostDiscovery:
   @staticmethod
   def icmp_ping(ip: str) -> list:
     pkt = IP(dst=ip) / ICMP()
-    resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
+    resp, unans = sr(pkt, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
     # resp.summary(lambda s,r: r.sprintf("%IP.src% is alive"))
     
     return resp
@@ -86,7 +84,7 @@ class HostDiscovery:
   """
   def tcp_syn_ping(self, ip, port=80):
     pkt = IP(dst=ip) / TCP(sport=self.custRandshort(), dport=port, flags='S')
-    resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
+    resp, unans = sr(pkt, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
     
     # If resp is empty this loop wont run
     for sent, answer in resp:
@@ -126,28 +124,29 @@ class HostDiscovery:
     sport = self.custRandshort()
     syn = IP(dst=ip) / TCP(sport=sport, dport=port, flags='S', seq = 1000)
     # synack
-    synack = sr1(syn, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
+    synack = sr1(syn, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
     if not synack:
       return False
     
     if synack[TCP].flags == 0x12: #syn-ack
-      self.db.enterPortScanResult(ip, port, PROTOCOL="tcp", SCAN_TYPE="SYN", STATUS="Open", REASON="syn-ack")
+      self.db.enterPortScanResult(ip, port, protocol="tcp", scan_type="SYN", status="Open", reason="tcp-syn-ack")
       sport = synack.getlayer(TCP).dport
       # Send final ACK (of the 3-way handshake)
-      ack = TCP(sport=sport, dport=port, flags='A',seq=synack.ack, ack=synack.seq + 1)
+      ack = TCP(sport=sport, dport=port, flags='A',seq=synack[TCP].ack, ack=synack[TCP].seq + 1)
       banner = sr1(IP(dst=ip)/ack, verbose=0, timeout=5)
-    elif synack[TCP].flags == "R" or synack[TCP].flags == "RA":
-      self.db.enterPortScanResult(ip, port, PROTOCOL="tcp", SCAN_TYPE="SYN", STATUS="Closed", REASON="tcp-conn-rst")
+    # elif synack[TCP].flags == "R" or synack[TCP].flags == "RA":
+    elif synack[TCP].flags & 0x04:  # RST
+      self.db.enterPortScanResult(ip, port, protocol="tcp", scan_type="SY   N", status="Closed", reason="tcp-conn-rst")
       return False
 
     if con_scan:
-      send(IP(dst=ip)/TCP(sport=sport, dport=port, flags='R', seq=ack.seq), verbose=0)
+      send(IP(dst=ip)/TCP(sport=sport, dport=port, flags='R', seq=ack.seq, ack=ack.ack), verbose=0)
 
     return banner, ack
 
   def tcp_ack_ping(self, ip, port=80):
     pkt = IP(dst=ip) / TCP(sport=self.custRandshort(), dport=port, flags='A')
-    resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
+    resp, unans = sr(pkt, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
     resp.summary(lambda s,r: r.sprintf("%IP.src% is alive"))
     # If resp is empty this loop wont run
     for sent, answer in resp:
@@ -166,6 +165,6 @@ class HostDiscovery:
   """
   def udp_ping(self, ip, port=0):
     pkt = IP(dst=ip) / UDP(sport=self.custRandshort(), dport=port)
-    resp, unans = sr(pkt, timeout=TIMEOUT, verbose=0, retry=RETRY_COUNT)
+    resp, unans = sr(pkt, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
     resp.summary(lambda s,r: r.sprintf("%IP.src% is alive"))
     return resp

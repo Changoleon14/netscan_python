@@ -2,18 +2,18 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from db_operations import DBManager
 from host_discovery import HostDiscovery
-from port_discovery import PortDiscovery
+from port_discovery import PortDiscovery, concurrent_scan
 import re
 import requests
 from scapy.all import Raw
 
 
 class ServiceDiscovery:
-  def __init__(self, db_manager: DBManager, host_discovery: HostDiscovery, 
-               port_discovery: PortDiscovery):
+  def __init__(self, db_manager: DBManager, hd: HostDiscovery, 
+               pd: PortDiscovery):
     self.db = db_manager
-    self.hd = host_discovery
-    self.pd = port_discovery
+    self.hd = hd
+    self.pd = pd
 
   @staticmethod
   def parse_nmap_probe_line(line, match):
@@ -44,6 +44,7 @@ class ServiceDiscovery:
     return result
 
   # nmap-service-probes
+  # @concurrent_scan
   def version_scan(self, ip, port):
     result = self.hd.tcp_connection(ip, port, con_scan=True)
     if not result:
@@ -75,15 +76,16 @@ class ServiceDiscovery:
         service_pattern_bytes = service_pattern
         srv_patrn_bytes_compiled = re.compile(service_pattern_bytes)
         service_match = srv_patrn_bytes_compiled.match(payload)
+        breakpoint()
         
         if service_match:
           vinfo_dict = self.parse_nmap_probe_line(versionInfo, service_match)
           version_string = f"{service}\t{vinfo_dict.get('p', '')} {vinfo_dict.get('v', '')}"
-          self.test_db.enterServiceInfo(ip, port, service, version_string, 
-                                         BANNER=payload)
+          self.db.enterServiceInfo(ip, port, service, version_string, 
+                                         banner=payload)
           if "o" in vinfo_dict:
-            self.sb.enterOSGuess(ip, vinfo_dict["o"], METHOD="From service detection", 
-                                 NOTES=f"banner-{service}")
+            self.db.enterOSGuess(ip, vinfo_dict["o"], method="From service detection", 
+                                 notes=f"banner-{service}")
           return version_string
       
       elif match_2:
@@ -93,14 +95,14 @@ class ServiceDiscovery:
     
     return False
 
-  def version_scan_multy(self, ip: str, prange: str, max_threads: int=50):
-    futures = []
-    executor = ThreadPoolExecutor(max_workers=max_threads)
-    for port in PortDiscovery.parse_range(prange):
-      futures.append(executor.submit(self.version_scan, ip, port))
+  # def version_scan_multy(self, ip: str, prange: str, max_threads: int=50):
+  #   futures = []
+  #   executor = ThreadPoolExecutor(max_workers=max_threads)
+  #   for port in PortDiscovery.parse_range(prange):
+  #     futures.append(executor.submit(self.version_scan, ip, port))
 
-    for future in as_completed(futures, timeout=300):
-      result = future.result()
+  #   for future in as_completed(futures, timeout=300):
+  #     result = future.result()
 
   def http_version_probe(self, ip, port, timeout=5):
     """
@@ -123,7 +125,7 @@ class ServiceDiscovery:
           info += f"{header}: {response.headers[header]} - "
           # return response.headers[header]
       if info:
-        self.db.addServiceInfo(ip, port, BANNER=info)
+        self.db.addServiceInfo(ip, port, banner=info)
       return info
     except Exception as e:
       print(f"Error probing HTTP service on {ip}:{port} - {e}")
