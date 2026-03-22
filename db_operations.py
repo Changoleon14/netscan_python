@@ -113,8 +113,23 @@ class DBManager:
     host_port_id = self.getHostPortId(host_id, port_id)
     if not host_port_id:
       host_port_id = self.insertHostPort(host_id, port_id)
-
-    res = self.insertPortScanResult(host_port_id, status, scan_type, reason)
+      res = self.insertPortScanResult(host_port_id, status, scan_type, reason)
+    else:
+      with DBManager._lock:
+        self.cursor.execute(
+          "SELECT scan_type FROM scan_results WHERE host_port_id = ?",
+          (host_port_id,)
+        )
+        if self.cursor.fetchone()[0] == scan_type:
+          # Only update if any of the fields have changed
+          self.cursor.execute(
+          "UPDATE scan_results SET status = ?, reason = ? WHERE host_port_id = ? and scan_type = ?",
+          (status, reason, host_port_id, scan_type)
+          )
+        else:
+          res = self.insertPortScanResult(host_port_id, status, scan_type, reason)
+        self.conn.commit()
+        res = self.cursor.rowcount
 
     if res:
       return True
@@ -132,7 +147,6 @@ class DBManager:
     host_port_id = self.getHostPortId(host_id, port_id)
     if not host_port_id:
       raise ValueError("Host-Port combination not found")
-    breakpoint()
     with DBManager._lock:
       self.cursor.execute(
         "UPDATE scan_results SET service_name = ?, service_version = ?, banner = ? WHERE host_port_id = ?",
@@ -180,3 +194,26 @@ class DBManager:
       )
       self.conn.commit()
       return True
+    
+  def getOpenPorts(self, target):
+    with DBManager._lock:
+      self.cursor.execute("""
+        SELECT p.port, sr.status, sr.service_name, sr.service_version
+        FROM hosts h
+        JOIN host_ports hp ON h.id = hp.host_id
+        JOIN ports p ON hp.port_id = p.id
+        JOIN scan_results sr ON hp.id = sr.host_port_id
+        WHERE h.ip = ? AND sr.status != 'Closed'
+        ORDER BY p.port
+      """, (target,))
+      return self.cursor.fetchall()
+
+  def getOSGuesses(self, ip):
+    with DBManager._lock:
+      self.cursor.execute("""
+        SELECT og.os_name, og.method
+        FROM hosts h
+        JOIN os_guesses og ON h.id = og.host_id
+        WHERE h.ip = ?
+      """, (ip,))
+      return self.cursor.fetchall()

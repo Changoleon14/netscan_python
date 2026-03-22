@@ -56,23 +56,49 @@ class HostDiscovery:
   mientras que en la capa 3 (IP) se les llama datagramas y en la capa 4 (TCP/UDP) se les llama 
   segmentos, por otro lado en la capa 1 (fisica) se habla de bits y bytes.
   """
-  @staticmethod
-  def arp_ping(ip_range: str) -> None:
+  def arp_ping(self, ip_range: str) -> None:
+    active_hosts = []
     pkt = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=ip_range)
     SndRcvList, PacketList = srp(pkt, timeout=5, verbose=0, retry=self.RETRY_COUNT)
     for sent, received in SndRcvList:
-      print(f"Host {received.psrc} está activo (MAC: {received.hwsrc})")
+      # print(f"Host {received.psrc} está activo (MAC: {received.hwsrc})")
+      active_hosts.append(received.psrc)
+    return active_hosts
 
+  def guess_os_from_ttl(self, IP, ttl_observed):
+    if ttl_observed is None:
+      return False
+
+    # Inicial TTL values commonly used by different operating systems
+    ttl_guesses = {
+      64: "Linux/Unix",
+      128: "Windows",
+      255: "Cisco/Network device/BSD"
+    }
+
+    # Search for the closest TTL guess based on the observed TTL
+    closest_ttl = min(ttl_guesses.keys(), key=lambda ref: abs(ref - ttl_observed))
+    os_guess = ttl_guesses[closest_ttl]
+
+    self.db.enterOSGuess(IP, os_guess, method="PING TTL", 
+                              notes=f"Observed TTL: {ttl_observed}")
+
+    return True
+  
   """
   Este es el clasico ping, es como hacer un ping en la terminal
   """
-  @staticmethod
-  def icmp_ping(ip: str) -> list:
+  def icmp_ping(self, ip: str) -> list:
     pkt = IP(dst=ip) / ICMP()
     resp, unans = sr(pkt, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
-    # resp.summary(lambda s,r: r.sprintf("%IP.src% is alive"))
+    active_hosts = []
+    for sent, received in resp:
+      # resp.summary(lambda s,r: r.sprintf("%IP.src% is alive"))
+      ttl = received.ttl
+      self.guess_os_from_ttl(ip, ttl)
+      active_hosts.append(received.src)
     
-    return resp
+    return list(set(active_hosts))
 
   """
   From Scapy Documentation:
@@ -136,7 +162,7 @@ class HostDiscovery:
       banner = sr1(IP(dst=ip)/ack, verbose=0, timeout=5)
     # elif synack[TCP].flags == "R" or synack[TCP].flags == "RA":
     elif synack[TCP].flags & 0x04:  # RST
-      self.db.enterPortScanResult(ip, port, protocol="tcp", scan_type="SY   N", status="Closed", reason="tcp-conn-rst")
+      self.db.enterPortScanResult(ip, port, protocol="tcp", scan_type="SYN", status="Closed", reason="tcp-conn-rst")
       return False
 
     if con_scan:
@@ -147,12 +173,13 @@ class HostDiscovery:
   def tcp_ack_ping(self, ip, port=80):
     pkt = IP(dst=ip) / TCP(sport=self.custRandshort(), dport=port, flags='A')
     resp, unans = sr(pkt, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
-    resp.summary(lambda s,r: r.sprintf("%IP.src% is alive"))
+    active_hosts = []
     # If resp is empty this loop wont run
     for sent, answer in resp:
+      active_hosts.append(answer.src)
       if answer.haslayer(TCP) and answer[TCP].flags == 0x12:
         send(IP(dst=ip)/TCP(dport=port, flags='R'), verbose=0)
-    return resp
+    return active_hosts
 
   """
   If all else fails there is always UDP Ping which will produce ICMP Port unreachable errors from live
@@ -166,5 +193,7 @@ class HostDiscovery:
   def udp_ping(self, ip, port=0):
     pkt = IP(dst=ip) / UDP(sport=self.custRandshort(), dport=port)
     resp, unans = sr(pkt, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
-    resp.summary(lambda s,r: r.sprintf("%IP.src% is alive"))
-    return resp
+    active_hosts = []
+    for sent, received in resp:
+      active_hosts.append(received.src)
+    return active_hosts

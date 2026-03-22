@@ -11,9 +11,10 @@ from db_operations import DBManager
 from host_discovery import HostDiscovery
 from port_discovery import PortDiscovery
 from service_discovery import ServiceDiscovery
+from netrecon import main
 
-TOP_PORT = 55000
-BOTTOM_PORT = 50000
+TOP_PORT = 65000
+BOTTOM_PORT = 60000
 
 
 class TestDBManager(unittest.TestCase):
@@ -260,7 +261,7 @@ class TestPortDiscovery(unittest.TestCase):
       while server_port in self.servers:
         server_port = int(HostDiscovery.custRandshort(BOTTOM_PORT, BOTTOM_PORT + 50))
       server = http.server.HTTPServer((self.local_ip, server_port), http.server.SimpleHTTPRequestHandler)
-      self.servers[server_port]=server
+      self.servers[server_port] = server
       server_thread = threading.Thread(target=server.serve_forever)
       server_thread.daemon = True
       server_thread.start()
@@ -305,7 +306,8 @@ class TestPortDiscovery(unittest.TestCase):
     self.test_db.insertHost(self.local_ip)
 
     # simulate a null scan
-    self.pd.null_scan(self.local_ip, f"{BOTTOM_PORT}-{BOTTOM_PORT + 50}")
+    ports = str(list(self.servers.keys()))[1:-1].replace(" ", "")
+    self.pd.null_scan(self.local_ip, ports)
 
     self.test_db.cursor.execute("""
       SELECT h.ip, p.port, p.protocol, sr.scan_type, sr.status, sr.reason 
@@ -328,8 +330,9 @@ class TestPortDiscovery(unittest.TestCase):
     # Register host in the DB
     self.test_db.insertHost(self.local_ip)
 
-    # simulate a null scan
-    self.pd.fin_scan(self.local_ip, f"{BOTTOM_PORT}-{BOTTOM_PORT + 50}")
+    # simulate a fin scan
+    ports = str(list(self.servers.keys()))[1:-1].replace(" ", "")
+    self.pd.fin_scan(self.local_ip, ports)
 
     self.test_db.cursor.execute("""
       SELECT h.ip, p.port, p.protocol, sr.scan_type, sr.status, sr.reason 
@@ -353,7 +356,8 @@ class TestPortDiscovery(unittest.TestCase):
     self.test_db.insertHost(self.local_ip)
 
     # simulate a null scan
-    self.pd.xmas_scan(self.local_ip, f"{BOTTOM_PORT}-{BOTTOM_PORT + 50}")
+    ports = str(list(self.servers.keys()))[1:-1].replace(" ", "")
+    self.pd.xmas_scan(self.local_ip, ports)
 
     self.test_db.cursor.execute("""
       SELECT h.ip, p.port, p.protocol, sr.scan_type, sr.status, sr.reason 
@@ -404,46 +408,25 @@ class TestServiceDiscovery(unittest.TestCase):
     self.pd = PortDiscovery(db_manager=self.test_db, hd=self.hd)
     self.sd = ServiceDiscovery(db_manager=self.test_db, hd=self.hd, pd=self.pd)
 
-    # Setup web servers
-    self.local_ip = "127.0.0.1"
-    # self.servers = {}
-    # self.num_servers = 5
-    # for _ in range (self.num_servers):
-    #   server_port = int(HostDiscovery.custRandshort(BOTTOM_PORT, BOTTOM_PORT + 50))
-    #   while server_port in self.servers:
-    #     server_port = int(HostDiscovery.custRandshort(BOTTOM_PORT, BOTTOM_PORT + 50))
-    #   server = http.server.HTTPServer((self.local_ip, server_port), http.server.SimpleHTTPRequestHandler)
-    #   self.servers[server_port]=server
-    #   server_thread = threading.Thread(target=server.serve_forever)
-    #   server_thread.daemon = True
-    #   server_thread.start()
-
   def tearDown(self):
     # DB tear down
     self.test_db.clear_all()
     self.test_db.close()
 
-    # Web servers tear down
-    # for server in self.servers.values():
-    #   # This stops the serve_forever loop
-    #   server.shutdown() 
-    #   # This closes the socket
-    #   server.server_close()
+  def test_version_scan_ssh(self):
+    """
+    This test a service that replies with a welcome banner after the 3-way handshake
+    in this case a SSH server in a VM, make sure to configure that before testing
+    """
 
-  def test_version_scan(self):
+    target_ip = "192.168.238.137"
+    target_port = "22"
+
     # Register host and open ports in the DB
-    self.test_db.insertHost(self.local_ip)
-    # for port in self.servers.keys():
-    #   self.test_db.enterPortScanResult(self.local_ip, port, protocol="tcp", scan_type="SYN", 
-    #                                   status="Open", reason="syn-ack")
+    # self.test_db.insertHost(target_ip)
 
     # simulate a version scan
-    # self.sd.version_scan(self.local_ip, "BOTTOM_PORT-BOTTOM_PORT + 50")
-    breakpoint()
-    self.sd.version_scan(self.local_ip, 52123)
-    # for port in self.servers.keys():
-    #   breakpoint()
-    #   # self.sd.version_scan(self.local_ip, port)
+    self.sd.version_scan(target_ip, target_port)
 
     self.test_db.cursor.execute("""
       SELECT h.ip, p.port, p.protocol, sr.scan_type, sr.status, sr.reason, sr.service_name, 
@@ -451,18 +434,106 @@ class TestServiceDiscovery(unittest.TestCase):
       FROM hosts h join host_ports hp ON h.id = hp.host_id
       JOIN ports p ON hp.port_id = p.id
       JOIN scan_results sr ON hp.id = sr.host_port_id
-      WHERE h.ip = ? AND sr.status = 'Open'
-    """, (self.local_ip,))
+      WHERE h.ip = ? AND p.port = ?
+    """, (target_ip, int(target_port)))
 
-    for row in self.test_db.cursor.fetchall():
-      ip, port, protocol, scan_type, status, reason, service_name, service_version, banner = row
-      print(ip, port, protocol, scan_type, status, reason, service_name, service_version, banner) # Debug print
-    #   self.assertIn(port, self.servers.keys())
-    #   self.assertEqual(status, "Open")
-    #   self.assertEqual(reason, "tcp-syn-ack")
+    row = self.test_db.cursor.fetchone()
+    ip, port, protocol, scan_type, status, reason, service_name, service_version, banner = row
+    self.assertEqual(port, int(target_port))
+    self.assertEqual(status, "Open")
+    self.assertEqual(service_name, "ssh")
+    self.assertEqual(service_version, "ssh	OpenSSH 9.7p1 Debian 5")
     
-    # self.assertEqual(len(self.servers), self.num_servers)
+    # we should also have a os guess for this host
+    self.test_db.cursor.execute("""
+      SELECT h.ip, og.os_name, og.method, og.confidence, og.notes
+      FROM hosts h JOIN os_guesses og ON h.id = og.host_id
+      WHERE h.ip = ?
+    """, (target_ip,))
+
+    row = self.test_db.cursor.fetchone()
+    ip, os_name, method, confidence, notes = row
+    self.assertEqual(os_name, "Linux")
+
+  def test_version_scan_web(self):
+    """
+    A web server does not reply with a banner after the 3-way handshake, so this test checks that
+    we can send other probes apart from the NULL probe and correctly identify the service version 
+    from the banner
+    """
+    target_ip = "192.168.238.137"
+    target_port = "80"
+
+    # Register host and open ports in the DB
+    # self.test_db.insertHost(target_ip)
+
+    # simulate a version scan
+    self.sd.version_scan(target_ip, target_port)
+
+    self.test_db.cursor.execute("""
+      SELECT h.ip, p.port, p.protocol, sr.scan_type, sr.status, sr.reason, sr.service_name, 
+            sr.service_version, sr.banner 
+      FROM hosts h join host_ports hp ON h.id = hp.host_id
+      JOIN ports p ON hp.port_id = p.id
+      JOIN scan_results sr ON hp.id = sr.host_port_id
+      WHERE h.ip = ? AND p.port = ?
+    """, (target_ip, int(target_port)))
+
+    row = self.test_db.cursor.fetchone()
+    ip, port, protocol, scan_type, status, reason, service_name, service_version, banner = row
+    self.assertEqual(port, int(target_port))
+    self.assertEqual(status, "Open")
+    self.assertEqual(service_name, "http")
+    self.assertEqual(service_version, "http	Apache httpd 2.4.59")
 
 
-
+class TestCLI_Host(unittest.TestCase):
   
+  def test_scan_host_arp(self):
+    main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "ARP"])
+  def test_scan_host_icmp_ping(self):
+    main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "ICMP-PING"])
+  def test_scan_host_udp(self):
+    main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "UDP"])
+  def test_scan_host_tcp_ack(self):
+    main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "TCP-ACK"])
+
+
+class TestCLI_Port(unittest.TestCase):
+
+  def setUp(self):
+    self.db = DBManager()
+
+  def tearDown(self):
+    # self.db.clear_all()
+    self.db.close()
+  
+  def test_scan_port_syn(self):
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "SYN", "--port", "22-80"])
+  def test_scan_port_null(self):
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "NULL", "--port", "50000"])
+  def test_scan_port_fin(self):
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "FIN", "--port", "50000"])
+  def test_scan_port_xmas(self):
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "XMAS", "--port", "50000"])
+  def test_scan_port_ack(self):
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "ACK", "--port", "50000"])
+  def test_scan_port_version(self):
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "VERSION", "--port", "80"])
+  def test_scan_port_http(self):
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "HTTP-PROBE", "--port", "80"])
+
+
+class TestCLI_Show(unittest.TestCase):
+
+  def setUp(self):
+    self.test_db = DBManager("test_scan.db")
+
+  def tearDown(self):
+    # self.db.clear_all()
+    self.test_db.close()
+  
+  def test_show_ports(self):
+    # Execute a scan first, then show results
+    main(["scan-ports", "--target", "192.168.238.137", "--scan_type", "SYN", "--port", "80"])
+    main(["show", "--target", "192.168.238.137"])

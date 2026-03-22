@@ -41,26 +41,6 @@ class PortDiscovery:
         yield from range(begin, end + 1)
       else:
         yield int(prange)
-
-  def guess_os_from_ttl(self, IP, ttl_observed):
-    if ttl_observed is None:
-      return False
-
-    # Inicial TTL values commonly used by different operating systems
-    ttl_guesses = {
-      64: "Linux/Unix",
-      128: "Windows",
-      255: "Cisco/Network device/BSD"
-    }
-
-    # Search for the closest TTL guess based on the observed TTL
-    closest_ttl = min(ttl_guesses.keys(), key=lambda ref: abs(ref - ttl_observed))
-    os_guess = ttl_guesses[closest_ttl]
-
-    self.db.enterOSGuess(IP, os_guess, method="PING TTL", 
-                              notes=f"Observed TTL: {ttl_observed}")
-
-    return True
   
   @concurrent_scan
   def syn_scan(self, ip, port):
@@ -78,12 +58,7 @@ class PortDiscovery:
       # This means no response meaning filtered
       self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Filtered", 
                                   reason="no-response")
-    only_once = 0
     for sent, answer in replied:
-      if only_once == 0:
-        ttl = answer[IP].ttl
-        self.guess_os_from_ttl(ip, ttl)
-        only_once += 1
       if answer.haslayer(TCP):
         tcp_layer = answer.getlayer(TCP)
         if tcp_layer.flags == 0x4:
@@ -115,78 +90,6 @@ class PortDiscovery:
           # This means the port is filtered
           self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Filtered", 
                                     reason="icmp-unreachable")
-
-  def syn_scan_multy(self, ip, prange="0-1023", max_threads=50):
-    if self.db.getHostId(ip) is None:
-      self.db.insertHost(ip)
-    futures = []
-    executor = ThreadPoolExecutor(max_workers=max_threads)
-    for port in PortDiscovery.parse_range(prange):
-      futures.append(executor.submit(self.syn_scan, ip, port))
-
-    for future in as_completed(futures, timeout=300):
-      result = future.result()
-  
-  # def syn_scan_temp(self, ip, r_port="0-1023"):
-  #   # Creamos el pool de threads
-  #   with ThreadPoolExecutor(max_workers=self.max_threads) as executor:
-  #     # Generamos tareas para todos los puertos
-  #     futures = []
-  #     for port in self.parse_range(r_port):
-  #       futures.append(executor.submit(self.hd.tcp_syn_ping, ip, port))
-      
-  #     # Iteramos conforme los threads terminan
-  #     for future in as_completed(futures):
-  #       # Get port since it is concurrent we dont know which packet corresponds to which port
-  #       result = future.result()
-  #       replied, unans = result
-  #       if not replied:
-  #         sent = unans[0]
-  #       else:
-  #         sent, answer = replied[0]
-  #       port = sent.dport
-
-  #       # Process results here
-  #       if not replied:
-  #         # This means no response meaning filtered
-  #         self.db.enterPortScanResult(ip, port, "SYN", status="Filtered", 
-  #                                    reason="no-response")
-  #       only_once = 0
-  #       for sent, answer in replied:
-  #         if only_once == 0:
-  #           ttl = answer[IP].ttl
-  #           self.guess_os_from_ttl(ip, ttl)
-  #           only_once += 1
-  #         if answer.haslayer(TCP):
-  #           tcp_layer = answer.getlayer(TCP)
-  #           if tcp_layer.flags == 0x4:
-  #             # This means the port is closed
-  #             self.db.enterPortScanResult(ip, port, "SYN", status="Closed", 
-  #                                       reason="tcp-reset")
-  #           elif tcp_layer.flags == 0x12: 
-  #             # This means the port is open
-  #             self.db.enterPortScanResult(ip, port, "SYN", status="Open", 
-  #                                       reason="tcp-syn-ack")
-  #           elif tcp_layer.flags == 0x14: # rst-ack
-  #             # This means the port is filtered
-  #             self.db.enterPortScanResult(ip, port, "SYN", status="Filtered", 
-  #                                       reason="tcp-rst")
-
-  #         elif answer.haslayer(ICMP):
-  #           icmp_layer = answer.getlayer(ICMP)
-  #           # Códigos que indican "filtrado"
-  #           # ICMP type = 3 (Destination Unreachable)
-  #           # Códigos (code):
-  #           #   1 → Host unreachable
-  #           #   2 → Protocol unreachable
-  #           #   3 → Port unreachable
-  #           #   9 → Communication with destination administratively prohibited
-  #           #   10 → Host administratively prohibited
-  #           #   13 → Communication administratively filtered
-  #           if icmp_layer.type == 3 and icmp_layer.code in [1, 2, 3, 9, 10, 13]:
-  #             # This means the port is filtered
-  #             self.db.enterPortScanResult(ip, port, "SYN", status="Filtered", 
-  #                                       reason="icmp-unreachable")
 
   # ------------------------------------------------------------------------------
   # Firewall evation part
