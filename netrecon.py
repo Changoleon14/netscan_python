@@ -77,10 +77,12 @@ def run_show_command(args):
 
   db, hd, pd, sd = create_objects(args.db_name)
 
-  print(f"\n[*] Port scan results for {args.target}:")
   results = db.getOpenPorts(args.target)
-  head = ["Port", "Status", "Service Name", "Service Version"]
-  print(tabulate(results, headers=head, tablefmt="grid", maxcolwidths=[None, None, None, 30, None]))
+  if len(results) != 0:
+    clean_results = [[str(item) if item is None else item for item in row] for row in results]
+    print(f"\n[*] Port scan results for {args.target}:")
+    head = ["Port", "Status", "Service Name", "Service Version"]
+    print(tabulate(clean_results, headers=head, tablefmt="grid", maxcolwidths=[None, None, 30, None]))
 
   results = db.getOSGuesses(args.target)
   if len(results) == 0:
@@ -88,7 +90,8 @@ def run_show_command(args):
     return
   print(f"\n[*] Os Guesses for {args.target}:")
   head = ["OS Name", "Method"]
-  print(tabulate(results, headers=head, tablefmt="grid", maxcolwidths=[None, None]))
+  clean_results = [[str(item) if item is None else item for item in row] for row in results]
+  print(tabulate(clean_results, headers=head, tablefmt="grid", maxcolwidths=[None, None]))
 
 def run_scan_port(args):
   # --- Validate input
@@ -158,7 +161,7 @@ def parse_args():
   # --- SUBCOMMAND: show ---
   parser_show = subparsers.add_parser('show', help="Display scan information about a target")
   parser_show.add_argument('--target', required=False, help="Target IP")
-  parser_show.add_argument('--hosts', required=False, help="If set to true it willl show a table with hosts discovered")
+  parser_show.add_argument('--hosts', required=False, help="If set to true it will show a table with hosts discovered")
 
   # --- SUBCOMMAND: scan-ports ---
   parser_ports = subparsers.add_parser('scan-ports', help="Perform port scans to a single target")
@@ -199,11 +202,13 @@ def main(args=None):
   if args.command == "show":
     run_show_command(args)
   elif args.command == "scan-hosts":
+    disable_os_rst() # Disable OS RST packets to avoid interference with our scans
     run_scan_host(args)
+    enable_os_rst() # Re-enable OS RST packets after the scan is done
   elif args.command == "scan-ports":
+    disable_os_rst() # Disable OS RST packets to avoid interference with our scans
     run_scan_port(args)
+    enable_os_rst() # Re-enable OS RST packets after the scan is done
 
 if __name__ == "__main__":
-  disable_os_rst() # Disable OS RST packets to avoid interference with our scans
   main()
-  enable_os_rst() # Re-enable OS RST packets after the scan is done

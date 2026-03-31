@@ -187,14 +187,18 @@ class DBManager:
     if not host_id:
       raise ValueError("Host not found")
 
-    with DBManager._lock:
-      self.cursor.execute(
-        "INSERT INTO os_guesses (host_id, os_name, method, confidence, notes) VALUES (?, ?, ?, ?, ?)",
-        (host_id, os_name, method, confidence, notes)
-      )
-      self.conn.commit()
+    try:
+      with DBManager._lock:
+        self.cursor.execute(
+          "INSERT INTO os_guesses (host_id, os_name, method, confidence, notes) VALUES (?, ?, ?, ?, ?)",
+          (host_id, os_name, method, confidence, notes)
+        )
+        self.conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+      # ignoring duplicate entries for the same host_id, os_name and method
       return True
-    
+
   def getOpenPorts(self, target):
     with DBManager._lock:
       self.cursor.execute("""

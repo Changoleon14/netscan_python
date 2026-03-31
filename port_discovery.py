@@ -61,11 +61,11 @@ class PortDiscovery:
     for sent, answer in replied:
       if answer.haslayer(TCP):
         tcp_layer = answer.getlayer(TCP)
-        if tcp_layer.flags == 0x4:
+        if tcp_layer.flags == 0x4: # rst
           # This means the port is closed
           self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Closed", 
                                     reason="tcp-reset")
-        elif tcp_layer.flags == 0x12:
+        elif tcp_layer.flags == 0x12: # syn-ack
           # This means the port is open
           self.db.enterPortScanResult(ip, port, scan_type="SYN", status="Open", 
                                     reason="tcp-syn-ack")
@@ -164,7 +164,7 @@ class PortDiscovery:
 
     if not resp:
       self.db.enterPortScanResult(ip, port, scan_type="XMAS", status="Open|Filtered", 
-                                  reason="xmas-scan-icmp-unreachable")
+                                  reason="xmas-scan-no-response")
       return False
     else:
       answer = resp[0][1]

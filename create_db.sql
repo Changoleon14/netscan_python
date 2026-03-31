@@ -47,5 +47,6 @@ CREATE TABLE os_guesses (
     confidence INTEGER CHECK(confidence BETWEEN 0 AND 100),
     notes TEXT,
     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(host_id, os_name, method),
     FOREIGN KEY (host_id) REFERENCES hosts(id)
 );

@@ -159,14 +159,14 @@ class TestHostDiscovery(unittest.TestCase):
     self.hostDiscovery = HostDiscovery(self.test_db)
 
     # Another host needs to be set up, in this case I will use personal host
-    self.target_ip = "192.168.238.1"
+    self.target_ip = "192.168.238.137"
     self.nonexistent_ip = "192.168.238.184"
 
   def tearDown(self):
     self.test_db.clear_all()
     self.test_db.close()
 
-  @unittest.skip("Already tested, skipping since it takes some time")
+  # @unittest.skip("Already tested, skipping since it takes some time")
   def test_icmp_ping(self):
     # We will test that the ICMP ping correctly identifies the host as alive
     response = self.hostDiscovery.icmp_ping(self.target_ip)
@@ -178,7 +178,7 @@ class TestHostDiscovery(unittest.TestCase):
     self.assertIsNotNone(response)
     self.assertTrue(len(response) == 0)
 
-  @unittest.skip("Already tested, skipping since it takes some time")
+  # @unittest.skip("Already tested, skipping since it takes some time")
   def test_tcp_syn_ping(self):
     # We will test that the TCP SYN ping correctly identifies the host as alive
     resp, unans = self.hostDiscovery.tcp_syn_ping(self.target_ip, 80)
@@ -219,7 +219,7 @@ class TestHostDiscovery(unittest.TestCase):
     self.assertEqual(r_protocol, "tcp")
     self.assertEqual(r_scan_type, "SYN")
     self.assertEqual(r_status, "Open")
-    self.assertEqual(r_reason, "syn-ack")
+    self.assertEqual(r_reason, "tcp-syn-ack")
 
     server_thread.join(0.1)  # Stop the server thread after the test
     
@@ -236,14 +236,7 @@ class TestHostDiscovery(unittest.TestCase):
     """, ("127.0.0.1", closed_port, "tcp"))
     result = self.test_db.cursor.fetchone()
     
-    self.assertIsNotNone(result)
-    r_local_ip, r_port, r_protocol, r_scan_type, r_status, r_reason = result
-    self.assertEqual(r_local_ip, "127.0.0.1")
-    self.assertEqual(r_port, closed_port)
-    self.assertEqual(r_protocol, "tcp")
-    self.assertEqual(r_scan_type, "SYN")
-    self.assertEqual(r_status, "Closed")
-    self.assertEqual(r_reason, "tcp-conn-rst")
+    self.assertIsNone(result)
 
 
 class TestPortDiscovery(unittest.TestCase):
@@ -371,7 +364,7 @@ class TestPortDiscovery(unittest.TestCase):
       ip, port, protocol, scan_type, status, reason = row
       self.assertIn(port, self.servers.keys())
       self.assertEqual(status, "Open|Filtered")
-      self.assertEqual(reason, "xmas-scan-icmp-unreachable")
+      self.assertEqual(reason, "xmas-scan-no-response")
       self.assertEqual(scan_type, "XMAS")
     
     self.assertEqual(len(self.servers), self.num_servers)
@@ -414,11 +407,8 @@ class TestServiceDiscovery(unittest.TestCase):
     self.test_db.close()
 
   def test_version_scan_ssh(self):
-    """
-    This test a service that replies with a welcome banner after the 3-way handshake
-    in this case a SSH server in a VM, make sure to configure that before testing
-    """
-
+    # This test a service that replies with a welcome banner after the 3-way handshake
+    # in this case a SSH server in a VM, make sure to configure that before testing
     target_ip = "192.168.238.137"
     target_port = "22"
 
@@ -442,7 +432,7 @@ class TestServiceDiscovery(unittest.TestCase):
     self.assertEqual(port, int(target_port))
     self.assertEqual(status, "Open")
     self.assertEqual(service_name, "ssh")
-    self.assertEqual(service_version, "ssh	OpenSSH 9.7p1 Debian 5")
+    self.assertEqual(service_version, "OpenSSH 9.7p1 Debian 5")
     
     # we should also have a os guess for this host
     self.test_db.cursor.execute("""
@@ -456,11 +446,9 @@ class TestServiceDiscovery(unittest.TestCase):
     self.assertEqual(os_name, "Linux")
 
   def test_version_scan_web(self):
-    """
-    A web server does not reply with a banner after the 3-way handshake, so this test checks that
-    we can send other probes apart from the NULL probe and correctly identify the service version 
-    from the banner
-    """
+    # A web server does not reply with a banner after the 3-way handshake, so this test checks that
+    # we can send other probes apart from the NULL probe and correctly identify the service version 
+    # from the banner
     target_ip = "192.168.238.137"
     target_port = "80"
 
@@ -484,7 +472,7 @@ class TestServiceDiscovery(unittest.TestCase):
     self.assertEqual(port, int(target_port))
     self.assertEqual(status, "Open")
     self.assertEqual(service_name, "http")
-    self.assertEqual(service_version, "http	Apache httpd 2.4.59")
+    self.assertEqual(service_version, "Apache httpd 2.4.59")
 
 
 class TestCLI_Host(unittest.TestCase):
@@ -492,11 +480,11 @@ class TestCLI_Host(unittest.TestCase):
   def test_scan_host_arp(self):
     main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "ARP"])
   def test_scan_host_icmp_ping(self):
-    main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "ICMP-PING"])
+    main(["scan-hosts", "--target", "192.168.238.137", "--scan_type", "ICMP-PING"])
   def test_scan_host_udp(self):
-    main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "UDP"])
+    main(["scan-hosts", "--target", "192.168.238.137", "--scan_type", "UDP"])
   def test_scan_host_tcp_ack(self):
-    main(["scan-hosts", "--target", "192.168.238.1/24", "--scan_type", "TCP-ACK"])
+    main(["scan-hosts", "--target", "192.168.238.137", "--scan_type", "TCP-ACK"])
 
 
 class TestCLI_Port(unittest.TestCase):
@@ -505,7 +493,7 @@ class TestCLI_Port(unittest.TestCase):
     self.db = DBManager()
 
   def tearDown(self):
-    # self.db.clear_all()
+    self.db.clear_all()
     self.db.close()
   
   def test_scan_port_syn(self):

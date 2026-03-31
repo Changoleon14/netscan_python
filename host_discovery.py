@@ -80,6 +80,8 @@ class HostDiscovery:
     closest_ttl = min(ttl_guesses.keys(), key=lambda ref: abs(ref - ttl_observed))
     os_guess = ttl_guesses[closest_ttl]
 
+    if not self.db.getHostId(IP):
+      self.db.insertHost(IP)
     self.db.enterOSGuess(IP, os_guess, method="PING TTL", 
                               notes=f"Observed TTL: {ttl_observed}")
 
@@ -153,7 +155,6 @@ class HostDiscovery:
     synack = sr1(syn, timeout=self.TIMEOUT, verbose=0, retry=self.RETRY_COUNT)
     if not synack:
       return False
-    
     if synack[TCP].flags == 0x12: #syn-ack
       self.db.enterPortScanResult(ip, port, protocol="tcp", scan_type="SYN", status="Open", reason="tcp-syn-ack")
       sport = synack.getlayer(TCP).dport
@@ -167,6 +168,7 @@ class HostDiscovery:
 
     if con_scan:
       send(IP(dst=ip)/TCP(sport=sport, dport=port, flags='R', seq=ack.seq, ack=ack.ack), verbose=0)
+      pass
 
     return banner, ack
 

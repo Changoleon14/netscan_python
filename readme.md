@@ -24,6 +24,8 @@ PyNetRecon is a comprehensive network scanning tool developed in Python for pene
 - Nmap service probes database (typically located at /usr/share/nmap/nmap-service-probes)
 
 ### Setup
+The setup it is pretty straight forward just install dependencies and run
+
 1. Clone the repository:
 ```bash
 git clone https://github.com/your-username/pynetrecon.git
@@ -35,72 +37,87 @@ cd pynetrecon
 pip install scapy requests
 ```
 
-3. Initialize the database:
-```bash
-python create_db.py
-```
-
-4. Configure iptables (required for proper TCP handshake manipulation):
-```bash
-sudo bash configure_ports.sh
-```
+3. Run tool with sudo
+~~~bash
+sudo python netrecon.py --help
+~~~
 
 ## Usage
 
-### Basic Scanning
-The main entry point is `run.py`:
+To use the tool a simple CLI was developed, and you can provide the "--help" flag. It includes three main commands; scan-hosts, scan-ports and show. The main usage is the following.
 
-```python
-from full_scan import full_scan
+~~~bash
+$ ./netrecon.py --help
+usage: netrecon.py [-h] [--db_name DB_NAME] {show,scan-ports,scan-hosts} ...
 
-# Perform a full scan on target IP
-target_IP = "10.10.10.245"
-full_scan(target_IP, "21,22,80,443")
-```
+Program of network scanning and enumeration techniques, including host discovery, port scanning, and service
+enumeration.
 
-### Individual Modules
-You can also use specific scanning modules directly:
+options:
+  -h, --help            show this help message and exit
+  --db_name DB_NAME     Name of the database file to use for storing scan results
 
-```python
-from host_discovery import icmp_ping, tcp_syn_ping
-from port_discovery import syn_scan
-from service_discovery import version_scan
+Available Commands:
+  {show,scan-ports,scan-hosts}
+    show                Display scan information about a target
+    scan-ports          Perform port scans to a single target
+    scan-hosts          Perform port scans to a single target
+~~~
 
-# Host discovery
-icmp_ping("192.168.1.1")
-tcp_syn_ping("192.168.1.1", 80)
+### Usage of show
 
-# Port scanning
-syn_scan("192.168.1.1", "20-100")
+~~~bash
+$ ./netrecon.py show --help
+usage: netrecon.py show [-h] [--target TARGET] [--hosts HOSTS]
 
-# Service detection
-version_scan("192.168.1.1", 80)
-```
+options:
+  -h, --help       show this help message and exit
+  --target TARGET  Target IP
+  --hosts HOSTS    If set to true it will show a table with hosts discovered
+~~~
 
-### Database Operations
-View scan results from the database:
+### Usage of scan-hosts
 
-```python
-from db_operations import DBManager
+~~~bash
+$ ./netrecon.py scan-hosts --help
+usage: netrecon.py scan-hosts [-h] --target TARGET --scan_type {ARP,ICMP-PING,UDP,TCP-ACK} [--port PORT]
 
-db = DBManager("scan.db")
-db.report("10.10.10.245")  # Print scan report for specific host
-```
+options:
+  -h, --help            show this help message and exit
+  --target TARGET       Target IP or CIDR network to scan (e.g. '192.168.1.1' or '192.168.1.0/24')
+  --scan_type {ARP,ICMP-PING,UDP,TCP-ACK}
+                        Type of scan to perform
+  --port PORT           Target port (Only for TCP-ACK, TCP-CONN and UDP)
+~~~
+
+### Usage of scan-ports
+
+~~~bash
+$ ./netrecon.py scan-ports --help
+usage: netrecon.py scan-ports [-h] --target TARGET --port PORT [--PING PING]
+                              --scan_type {SYN,NULL,XMAS,FIN,ACK,HTTP-PROBE,VERSION}
+
+options:
+  -h, --help            show this help message and exit
+  --target TARGET       Target IP (e.g. '192.168.1.1')
+  --port PORT           Target port or port range (e.g. '80', '20-100')
+  --PING PING           Whether to perform a ping first, if set to false it will skip host discovery ping
+  --scan_type {SYN,NULL,XMAS,FIN,ACK,HTTP-PROBE,VERSION}
+                        Type of scan to perform
+~~~
 
 ## Project Structure
 
-```
+```bash
 pynetrecon/
-├── run.py                 # Main execution file
+├── netrecon.py            # CLI of the tool
 ├── host_discovery.py      # Host discovery techniques
 ├── port_discovery.py      # Port scanning methods
 ├── service_discovery.py   # Service detection and banner grabbing
-├── full_scan.py          # Comprehensive scanning workflow
-├── db_operations.py      # Database management class
-├── create_db.py          # Database initialization script
-├── create_db.sql         # Database schema
-├── configure_ports.sh    # IPTables configuration script
-└── scan.db               # SQLite database (created after first run)
+├── db_operations.py       # Database management class
+├── create_db.sql          # Database schema
+├── configure_ports.sh     # IPTables configuration script
+└── unit_tests.py          # Unit tests cases
 ```
 
 ## Technical Details
@@ -119,26 +136,21 @@ pynetrecon/
 
 ### Service Detection
 - Banner grabbing from open ports
-- Nmap-style service pattern matching
 - HTTP header analysis for web servers
 - Version extraction from service responses
 
 ### OS Fingerprinting
 - Initial TTL analysis for OS detection
 - Service banner analysis for OS clues
-- Multiple guess support with confidence levels
 
 ## Limitations
 
 1. Requires root privileges for raw socket operations
 2. IPTables configuration needed for proper TCP handshake manipulation
 3. Service detection depends on Nmap's pattern database
-4. Stealth scans may not work against all firewall configurations
 
 ## Future Enhancements
 
-- Additional protocol support (SCTP, IPX)
-- Vulnerability assessment integration
 - Graphical user interface
 - Report generation in multiple formats
 - API for integration with other tools
@@ -149,4 +161,4 @@ This project is created for academic purposes as part of a Master's degree progr
 
 ## Author
 
-Developed as a Master's thesis project in Penetration Testing.
+Developed as a Master's thesis project in Penetration Testing by Camilo Flores

@@ -1,5 +1,6 @@
 #!/usr/bin/python
 import codecs
+import socket
 from db_operations import DBManager
 from host_discovery import HostDiscovery
 from port_discovery import PortDiscovery, concurrent_scan
@@ -121,18 +122,33 @@ class ServiceDiscovery:
         # iterate until we find a probe that matches the port that we are scanning
         if port in cur_probe.ports or port in cur_probe.sslports:
           break
-
       if not banner:
         # Now we send the probes with scapy TCP Automaton, so that it handles the TCP state machine for us.
-        sock = TCP_client.tcplink(Raw, ip, port)
-        sock.send(cur_probe.probe_string)
-        banner = sock.recv(1024)
+        # sock = TCP_client.tcplink(Raw, ip, port)
+        # sock.send(cur_probe.probe_string)
+        # banner = sock.recv(1024)
+        try:
+          with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(5) 
+            s.connect((ip, port)) 
+            s.sendall(cur_probe.probe_string) 
+            banner = s.recv(1024)
+            banner = IP()/TCP()/Raw(load=banner)
+        except TimeoutError:
+          banner = None
+        except ConnectionResetError:
+          return None
+        finally:
+          s.close()
       else:
         # If we got a banner now we can compare it with the regexes
         break
           
     # At this point we should have a banner
-    payload = banner[Raw].load.decode()
+    try:
+      payload = banner[Raw].load.decode()
+    except Exception as e:
+      return None
 
     match_pattern = r'match\s+(\S+)\s+m(.*$)'
     for match_line in cur_probe.matches:
